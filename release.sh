@@ -56,7 +56,7 @@ for pair in ${images}; do
     echo "${ref} is already published" >&2
     continue
   fi
-  # Docker Hub's absent tag reads "no such manifest", and Forgejo's reads "manifest unknown".
+  # Docker Hub's absent tag reads "no such manifest", while ghcr.io's and Forgejo's read "manifest unknown".
   case "${probe}" in
     *"no such manifest"* | *"manifest unknown"*) missing="${missing} ${pair}" ;;
     *)
