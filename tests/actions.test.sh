@@ -39,7 +39,7 @@ expect_log() { # $1=label $2=fragment the last run's log has to carry
   fail "$1" "no mention of '${2}' in:" "${log}"
 }
 
-pin() { printf '{\n  // "image": "old/commented:1",\n  "image": "%s"\n}\n' "$1" >.devcontainer.json; }
+pin() { printf '{\n  // "image": "docker.io/old/commented:1",\n  "image": "%s"\n}\n' "$1" >.devcontainer.json; }
 
 output() { sed -n "s/^$1=//p" "${work}/out"; }
 
@@ -76,7 +76,7 @@ run() { # $1=script, rest: VAR=value overrides. Sets status to the script's exit
 }
 
 # Plays the registry from a file of pushed refs, and fails a manifest read for a ref in refused.
-# An absent ref answers as Docker Hub does, or with the text in missing, as Forgejo's registry does.
+# An absent ref answers as Docker Hub or ghcr.io does, or with the text in missing, and one in denied is refused.
 cat >"${work}/docker" <<'STUB'
 #!/bin/sh
 work="${STUB_DIR:?}"
@@ -86,11 +86,17 @@ case "$1" in
       echo "unauthorized: authentication required" >&2
       exit 1
     fi
+    if grep -qxF -- "$3" "${work}/denied"; then
+      echo "Get \"https://ghcr.io/v2/manifests\": denied" >&2
+      exit 1
+    fi
     grep -qxF -- "$3" "${work}/registry" && exit 0
     if [ -s "${work}/missing" ]; then
       cat "${work}/missing" >&2
+    elif [ "${3#ghcr.io/}" != "$3" ]; then
+      echo "manifest unknown" >&2
     else
-      echo "no such manifest: docker.io/$3" >&2
+      echo "no such manifest: $3" >&2
     fi
     exit 1
     ;;
@@ -110,6 +116,7 @@ STUB
 chmod +x "${work}/docker"
 : >"${work}/registry"
 : >"${work}/refused"
+: >"${work}/denied"
 : >"${work}/missing"
 : >"${work}/limited"
 git init -q --bare -b main "${remote}"
@@ -120,19 +127,23 @@ git config user.name CI
 git config commit.gpgsign false
 git remote add origin "${remote}"
 mkdir -p docker scripts
-pin h3nc4/app-dev:7
-printf 'FROM busybox\n' >docker/dev.Dockerfile
-printf 'FROM busybox\n' >docker/ci.Dockerfile
+pin docker.io/h3nc4/app-dev:7
+printf 'FROM docker.io/library/busybox\n' >docker/dev.Dockerfile
+printf 'FROM docker.io/library/busybox\n' >docker/ci.Dockerfile
 printf 'unrelated\n' >README.md
 git add -A
 git commit -qm base
 git push -q origin main
 
 echo "pin.sh"
-expect "reads the reference past a commented key" "h3nc4/app-dev:7" "${root}/pin.sh"
-expect "splits off the repository" "h3nc4/app-dev" "${root}/pin.sh" -r
+expect "reads the reference past a commented key" "docker.io/h3nc4/app-dev:7" "${root}/pin.sh"
+expect "splits off the repository" "docker.io/h3nc4/app-dev" "${root}/pin.sh" -r
 expect "splits off the tag" "7" "${root}/pin.sh" -t
 expect "reads standard input" "7" pinned main:.devcontainer.json -t
+printf '{\n  "image": "docker.io/library/busybox:musl"\n}\n' >"${work}/official.json"
+expect "reads an explicit official docker.io image" "docker.io/library/busybox:musl" "${root}/pin.sh" "${work}/official.json"
+expect "splits off its repository" "docker.io/library/busybox" "${root}/pin.sh" -r "${work}/official.json"
+expect "splits off its tag" "musl" "${root}/pin.sh" -t "${work}/official.json"
 printf '{ "image": "registry:5000/app-dev" }\n' >"${work}/untagged.json"
 if "${root}/pin.sh" "${work}/untagged.json" >/dev/null 2>&1; then
   fail "refuses a reference whose only colon is a port"
@@ -152,8 +163,8 @@ echo 'RUN true' >>docker/dev.Dockerfile
 git commit -qam "change image"
 git push -q origin touched
 run bump.sh BASE_REF=main HEAD_REF=touched
-expect "bumps when an input moved" "0 true h3nc4/app-dev:8" outcome bumped image
-expect "pushes the pin to the branch" "h3nc4/app-dev:8" pinned touched:.devcontainer.json
+expect "bumps when an input moved" "0 true docker.io/h3nc4/app-dev:8" outcome bumped image
+expect "pushes the pin to the branch" "docker.io/h3nc4/app-dev:8" pinned touched:.devcontainer.json
 expect "commits as the configured author" "ci" git log -1 --format=%an
 expect "keeps the commented key as it was" "1" grep -c 'old/commented:1' .devcontainer.json
 
@@ -162,14 +173,14 @@ expect "a second run finds the pin already moved" "0 false 8" outcome bumped ver
 
 git checkout -qb renamed main
 echo 'RUN true' >>docker/dev.Dockerfile
-pin h3nc4/other-dev:7
+pin docker.io/h3nc4/other-dev:7
 git commit -qam "rename image"
 run bump.sh BASE_REF=main HEAD_REF=renamed
 expect "refuses a branch that renames the image" "1" outcome
 expect_log "says why" "has to name the same repository"
 
 git checkout -q main
-pin h3nc4/app-dev:07
+pin docker.io/h3nc4/app-dev:07
 git commit -qam "zero-padded pin"
 git push -q origin main
 git checkout -qb padded
@@ -187,7 +198,7 @@ git merge -q --ff-only touched
 git push -q origin main
 run release.sh
 expect "publishes a pin the registry lacks" "0 true 8" outcome released version
-expect "builds before it pushes" "build -f docker/dev.Dockerfile -t h3nc4/app-dev:8 -t h3nc4/app-dev:latest . push h3nc4/app-dev:8 push h3nc4/app-dev:latest" calls
+expect "builds before it pushes" "build -f docker/dev.Dockerfile -t docker.io/h3nc4/app-dev:8 -t docker.io/h3nc4/app-dev:latest . push docker.io/h3nc4/app-dev:8 push docker.io/h3nc4/app-dev:latest" calls
 expect "leaves no git tag behind" "" git --git-dir="${remote}" tag -l
 
 run release.sh
@@ -206,14 +217,14 @@ expect_log "names the file that moved" "docker/dev.Dockerfile"
 git reset -q --hard HEAD~1
 
 run release.sh DOCKERFILES="docker/ci.Dockerfile docker/dev.Dockerfile" IMAGE_INPUTS="docker/ci.Dockerfile docker/dev.Dockerfile"
-expect "derives the ci image from its Dockerfile" "1" called "build -f docker/ci.Dockerfile -t h3nc4/app-ci:8 -t h3nc4/app-ci:latest ."
-expect "publishes only the image the registry lacks" "0" called "push h3nc4/app-dev:8"
+expect "derives the ci image from its Dockerfile" "1" called "build -f docker/ci.Dockerfile -t docker.io/h3nc4/app-ci:8 -t docker.io/h3nc4/app-ci:latest ."
+expect "publishes only the image the registry lacks" "0" called "push docker.io/h3nc4/app-dev:8"
 
 run release.sh DOCKERFILES="docker/ci.Dockerfile docker/dev.Dockerfile"
 expect "refuses a Dockerfile missing from the image inputs" "1" outcome
 expect_log "says which" "docker/ci.Dockerfile is missing from image-inputs"
 
-echo "h3nc4/app-dev:8" >"${work}/refused"
+echo "docker.io/h3nc4/app-dev:8" >"${work}/refused"
 run release.sh
 expect "fails when the registry cannot answer" "1 " outcome released
 expect_log "quotes the registry" "unauthorized"
@@ -221,7 +232,7 @@ expect_log "quotes the registry" "unauthorized"
 
 git checkout -qb merged
 echo 'RUN true' >>docker/dev.Dockerfile
-pin h3nc4/app-dev:9
+pin docker.io/h3nc4/app-dev:9
 git commit -qam "change image and pin"
 echo 'RUN true' >>docker/dev.Dockerfile
 git commit -qam "change image after the pin"
@@ -233,7 +244,7 @@ run release.sh
 expect "and counts the merge as the pin commit" "0 false" outcome released
 
 echo 'RUN true' >>docker/dev.Dockerfile
-pin h3nc4/app-dev:10
+pin docker.io/h3nc4/app-dev:10
 git commit -qam "change image and pin"
 echo "manifest unknown" >"${work}/missing"
 run release.sh
@@ -241,13 +252,41 @@ expect "publishes a pin Forgejo's registry calls unknown" "0 true 10" outcome re
 : >"${work}/missing"
 
 echo 'RUN true' >>docker/dev.Dockerfile
-pin h3nc4/app-dev:11
+pin docker.io/h3nc4/app-dev:11
 git commit -qam "change image and pin"
-echo "h3nc4/app-dev:11" >"${work}/limited"
+echo "docker.io/h3nc4/app-dev:11" >"${work}/limited"
 run release.sh PUSH_RETRY_DELAY=0
 expect "pushes again after a rate limit" "0 true 11" outcome released version
-expect "and the registry holds the version" "1" grep -c -x -F "h3nc4/app-dev:11" "${work}/registry"
+expect "and the registry holds the version" "1" grep -c -x -F "docker.io/h3nc4/app-dev:11" "${work}/registry"
 expect_log "says it waited" "rate limited"
+
+echo "ghcr.io"
+git push -q origin main
+echo 'RUN true' >>docker/dev.Dockerfile
+pin ghcr.io/h3nc4/app-dev:12
+git commit -qam "change image and pin on ghcr.io"
+expect "reads a ghcr.io reference" "ghcr.io/h3nc4/app-dev:12" "${root}/pin.sh"
+expect "splits off the namespaced repository" "ghcr.io/h3nc4/app-dev" "${root}/pin.sh" -r
+expect "splits off the tag" "12" "${root}/pin.sh" -t
+echo "ghcr.io/h3nc4/app-dev:12" >"${work}/denied"
+run release.sh
+expect "fails when ghcr.io denies an anonymous read" "1 " outcome released
+expect_log "quotes the denial" "denied"
+: >"${work}/denied"
+run release.sh DOCKERFILES="docker/ci.Dockerfile docker/dev.Dockerfile" IMAGE_INPUTS="docker/ci.Dockerfile docker/dev.Dockerfile"
+expect "publishes both ghcr.io images a pin names" "0 true 12" outcome released version
+expect "builds the ci image under the same registry and namespace" "1" called "build -f docker/ci.Dockerfile -t ghcr.io/h3nc4/app-ci:12 -t ghcr.io/h3nc4/app-ci:latest ."
+expect "pushes the ci image to ghcr.io" "1" called "push ghcr.io/h3nc4/app-ci:12"
+run release.sh DOCKERFILES="docker/ci.Dockerfile docker/dev.Dockerfile" IMAGE_INPUTS="docker/ci.Dockerfile docker/dev.Dockerfile"
+expect "skips a ghcr.io pin the registry holds" "0 false" outcome released
+git push -q origin main
+git checkout -qb on-ghcr
+echo 'RUN true' >>docker/dev.Dockerfile
+git commit -qam "change image on ghcr.io"
+git push -q origin on-ghcr
+run bump.sh BASE_REF=main HEAD_REF=on-ghcr
+expect "bumps a ghcr.io pin" "0 true ghcr.io/h3nc4/app-dev:13" outcome bumped image
+expect "pushes the ghcr.io pin to the branch" "ghcr.io/h3nc4/app-dev:13" pinned on-ghcr:.devcontainer.json
 
 echo
 if [ "${failures}" -ne 0 ]; then

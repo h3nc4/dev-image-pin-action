@@ -27,7 +27,7 @@ inputs:
     description: >
       Space-separated Dockerfiles to publish, each named <flavour>.Dockerfile. dev.Dockerfile
       publishes the pinned repository, and any other flavour publishes it with -dev swapped
-      for -<flavour>, so docker/ci.Dockerfile beside h3nc4/app-dev publishes h3nc4/app-ci.
+      for -<flavour>, so docker/ci.Dockerfile beside ghcr.io/h3nc4/app-dev publishes ghcr.io/h3nc4/app-ci.
     required: false
     default: docker/dev.Dockerfile
 

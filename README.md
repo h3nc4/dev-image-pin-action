@@ -2,7 +2,7 @@
 
 Moves a project's dev container pin in the same pull request as the change that rebuilds the image, and publishes that image once the pull request merges.
 
-The image key of `.devcontainer.json` names the dev image and its version, such as `h3nc4/app-dev:7`. A pull request touching the Dockerfile has that key moved to `8` by `bump`, in a commit pushed to the pull request's own branch. After the merge, `release` finds `h3nc4/app-dev:8` missing from the registry, then builds and pushes it along with `latest`. The registry is the only record of a release. Git tags are left to the project itself. The default branch only ever pins an image built from its own tree, and [h3nc4/dev-image-action](https://github.com/h3nc4/dev-image-action) builds the unpublished `8` from the checkout while the pull request is open.
+The image key of `.devcontainer.json` names the dev image and its version, such as `ghcr.io/h3nc4/app-dev:7`. A pull request touching the Dockerfile has that key moved to `8` by `bump`, in a commit pushed to the pull request's own branch. After the merge, `release` finds `ghcr.io/h3nc4/app-dev:8` missing from the registry, then builds and pushes it along with `latest`. The registry is the only record of a release. Git tags are left to the project itself. The default branch only ever pins an image built from its own tree, and [h3nc4/dev-image-action](https://github.com/h3nc4/dev-image-action) builds the unpublished `8` from the checkout while the pull request is open.
 
 ```yaml
 name: Dev Container
@@ -48,12 +48,14 @@ jobs:
       group: ${{ github.workflow }}-release
     permissions:
       contents: read
+      packages: write # pushes the images to ghcr.io
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
         with:
-          username: ${{ vars.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: h3nc4/dev-image-pin-action/release@v1
 ```
 
@@ -67,7 +69,9 @@ Both triggers can run on every pull request and every push, since each action re
 
 **Keep the bump author in Renovate's `gitIgnoredAuthors`.** Renovate stops rebasing a branch once it holds a commit by another author. The default author is `github-actions[bot]`, so a repository on GitHub lists `41898282+github-actions[bot]@users.noreply.github.com`, and one whose bot commits under another identity passes `author-name` and `author-email` to match its list.
 
-**Log in before `release`.** The action reads each version's manifest from the registry, then runs `docker build` and `docker push`, and leaves the registry, the user and the secret to the caller. A private registry returns `no such manifest` to an anonymous read even for a published version, so a job missing its login tries to publish again and fails at the push.
+**Log in before `release`.** The action reads each version's manifest from the registry, then runs `docker build` and `docker push`, and leaves the registry, the user and the secret to the caller. On ghcr.io the job's `GITHUB_TOKEN` is enough, given `packages: write` as above. A job with no login fails at the manifest read, because ghcr.io answers an anonymous read with `denied` for a private package and for one that does not exist yet. A private Docker Hub repository answers `no such manifest` to an anonymous read even for a published version, so a job missing its login there tries to publish again and fails at the push.
+
+**Let the package accept the push.** A package created by a manifest copy has Actions access settings of its own. Add the repository with write access under the package's settings, or the `GITHUB_TOKEN` push is refused.
 
 **Start the pin at a plain number.** `bump` adds one to the base branch's tag, so `7` works and `7.1`, `v7` and `07` fail the job.
 
@@ -99,13 +103,13 @@ Its outputs are `released` and `version`.
 
 ## More than one image
 
-`dockerfiles` publishes each Dockerfile under a name derived from the pin, so a second name never needs configuring. `docker/dev.Dockerfile` publishes the pinned repository itself, and any other flavour swaps the `-dev` ending for its own, so `docker/ci.Dockerfile` beside a pin of `h3nc4/app-dev:8` publishes `h3nc4/app-ci:8`. All of them share the version, and none is pushed until every one has built. Each has to appear in `image-inputs` too, or the job fails before building anything.
+`dockerfiles` publishes each Dockerfile under a name derived from the pin, so a second name never needs configuring. `docker/dev.Dockerfile` publishes the pinned repository itself, and any other flavour swaps the `-dev` ending for its own, so `docker/ci.Dockerfile` beside a pin of `ghcr.io/h3nc4/app-dev:8` publishes `ghcr.io/h3nc4/app-ci:8`. The registry and namespace carry over unchanged, and a Docker Hub pin such as `docker.io/h3nc4/app-dev:8` works the same way. All of them share the version, and none is pushed until every one has built. Each has to appear in `image-inputs` too, or the job fails before building anything.
 
 ## What fails the release
 
 A push to the default branch that changes an image input without moving the pin fails `release`, naming the files that moved since the commit that set the pin. On the default branch that commit is the squash or the merge commit that brought the pin in. That happens after a direct push or after a pull request opened from a fork, where `bump` is skipped. Open a pull request from a branch of the same repository so the bump is merged with the change.
 
-`release` builds with plain `docker build`, so a Forgejo runner whose buildx builder cannot reach the registry works unchanged. GitHub's runners use the same command through their default builder.
+A reference without a registry host is read as Docker Hub, and a host may include a port. `release` builds with plain `docker build`, so a Forgejo runner whose buildx builder cannot reach the registry works unchanged. GitHub's runners use the same command through their default builder.
 
 A push answered with a 429 is sent again after 15 seconds, up to four attempts, because a registry behind a rate limit on `/v2/token` refuses the burst of token requests a login, a manifest read and two pushes make together. Pushing the same tag twice stores the same image, which makes the repeat safe.
 
