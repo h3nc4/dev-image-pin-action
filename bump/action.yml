@@ -26,6 +26,13 @@ inputs:
     description: Branch the next version is counted from.
     required: false
     default: ${{ github.event.pull_request.base.ref }}
+  release-ref:
+    description: >
+      Branch whose pin is the last one published, such as the default branch when base-ref is an
+      integration branch. A base pin above it is already pending, so the pull request joins that
+      version and no new one is spent. Empty counts from base-ref alone.
+    required: false
+    default: ""
   head-ref:
     description: Branch the pin commit is pushed to.
     required: false
@@ -66,6 +73,7 @@ runs:
         DEVCONTAINER_FILE: ${{ inputs.devcontainer-file }}
         IMAGE_INPUTS: ${{ inputs.image-inputs }}
         BASE_REF: ${{ inputs.base-ref }}
+        RELEASE_REF: ${{ inputs.release-ref }}
         HEAD_REF: ${{ inputs.head-ref }}
         AUTHOR_NAME: ${{ inputs.author-name }}
         AUTHOR_EMAIL: ${{ inputs.author-email }}
