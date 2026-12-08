@@ -192,6 +192,42 @@ git checkout -q main
 git reset -q --hard HEAD~1
 git push -q -f origin main
 
+git checkout -qb deps main
+echo 'RUN true' >>docker/dev.Dockerfile
+pin docker.io/h3nc4/app-dev:8
+git commit -qam "pending change on the integration branch"
+git push -q origin deps
+git checkout -qb joiner deps
+echo 'RUN true' >>docker/dev.Dockerfile
+git commit -qam "second change"
+run bump.sh BASE_REF=deps HEAD_REF=joiner
+expect "counts from the base alone without a release ref" "0 true 9" outcome bumped version
+git reset -q --hard deps
+echo 'RUN true' >>docker/dev.Dockerfile
+git commit -qam "second change"
+run bump.sh BASE_REF=deps HEAD_REF=joiner RELEASE_REF=main
+expect "joins the version already pending on the base" "0 false 8" outcome bumped version
+git checkout -qb first main
+echo 'RUN true' >>docker/dev.Dockerfile
+git commit -qam "first change"
+git push -q origin first
+run bump.sh BASE_REF=main HEAD_REF=first RELEASE_REF=main
+expect "a release ref equal to the base changes nothing" "0 true 8" outcome bumped version
+git checkout -qb stale main
+git checkout -q main
+pin docker.io/h3nc4/app-dev:9
+git commit -qam "main moves ahead"
+git push -q origin main
+git checkout -q stale
+echo 'RUN true' >>docker/dev.Dockerfile
+git commit -qam "change on a base behind the release"
+git push -q origin stale
+run bump.sh BASE_REF=deps HEAD_REF=stale RELEASE_REF=main
+expect "counts from the release when the base is behind it" "0 true 10" outcome bumped version
+git checkout -q main
+git reset -q --hard HEAD~1
+git push -q -f origin main
+
 echo "release.sh"
 git checkout -q main
 git merge -q --ff-only touched

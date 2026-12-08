@@ -84,6 +84,7 @@ Both triggers can run on every pull request and every push, since each action re
 | `devcontainer-file` | `.devcontainer.json` | Definition whose image key carries the pin. |
 | `image-inputs` | `docker/dev.Dockerfile scripts/entrypoint.sh scripts/switch-user.sh` | Space-separated paths whose change calls for a new version. Give `dev-image-action` the same list. |
 | `base-ref` | the pull request's base | Branch the next version is counted from. |
+| `release-ref` | empty | Branch whose pin is the last published. A base pin above it is pending, so the pull request joins that version. Set it to the default branch when pull requests target an integration branch. |
 | `head-ref` | the pull request's head | Branch the pin commit is pushed to. |
 | `author-name` | `github-actions[bot]` | Author of the pin commit. |
 | `author-email` | `41898282+github-actions[bot]@users.noreply.github.com` | Email Renovate's `gitIgnoredAuthors` matches. |
