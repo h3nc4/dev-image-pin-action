@@ -45,6 +45,26 @@ case "${base_version}" in # Leading zeroes are refused, since shell arithmetic r
 esac
 version=$((base_version + 1))
 
+# A base branch that is itself ahead of the release branch holds a version nobody has published
+# yet, so a change landing there joins that version instead of earning another one.
+release_ref="${RELEASE_REF:-}"
+if [ -n "${release_ref}" ] && [ "${release_ref}" != "${BASE_REF}" ]; then
+  git fetch --quiet origin "${release_ref}"
+  release_version="$(git show "FETCH_HEAD:${file}" | "${pin}" -t -)"
+  case "${release_version}" in
+    "" | *[!0-9]* | 0?*)
+      echo "::error::${release_ref} pins ${repo}:${release_version}, and only a plain number can be bumped"
+      exit 1
+      ;;
+    *) ;;
+  esac
+  if [ "${base_version}" -gt "${release_version}" ]; then
+    version="${base_version}"
+  else
+    version=$((release_version + 1))
+  fi
+fi
+
 sed -i "s|\(\"image\"[[:space:]]*:[[:space:]]*\"${repo}\):[^\"]*\"|\1:${version}\"|" "${file}"
 if ! grep -q "\"${repo}:${version}\"" "${file}"; then
   echo "::error::${file} does not pin ${repo}:${version}." \
