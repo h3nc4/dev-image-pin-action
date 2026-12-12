@@ -92,8 +92,20 @@ if [ -z "${missing}" ]; then
 fi
 
 # Every missing image builds before any is pushed. A failed build then publishes none of them.
+# The default builder rejects the insecure entitlement, so such a Dockerfile builds on its own builder.
+builder=""
 for pair in ${missing}; do
-  "${docker}" build -f "${pair%%=*}" -t "${pair#*=}:${version}" -t "${pair#*=}:latest" .
+  if grep -qF -- '--security=insecure' "${pair%%=*}"; then
+    if [ -z "${builder}" ]; then
+      "${docker}" buildx create --use --driver docker-container \
+        --buildkitd-flags '--allow-insecure-entitlement security.insecure' || true
+      builder="created"
+    fi
+    "${docker}" buildx build --load --allow security.insecure \
+      -f "${pair%%=*}" -t "${pair#*=}:${version}" -t "${pair#*=}:latest" .
+  else
+    "${docker}" build -f "${pair%%=*}" -t "${pair#*=}:${version}" -t "${pair#*=}:latest" .
+  fi
 done
 push() { # $1=ref. A push is idempotent, so a rate-limited one is sent again once the block lifts.
   attempt=1
