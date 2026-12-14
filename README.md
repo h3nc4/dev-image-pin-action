@@ -112,6 +112,8 @@ A push to the default branch that changes an image input without moving the pin 
 
 A reference without a registry host is read as Docker Hub, and a host may include a port. `release` builds with plain `docker build`, so a Forgejo runner whose buildx builder cannot reach the registry works unchanged. GitHub's runners use the same command through their default builder.
 
+A Dockerfile containing `--security=insecure` in a `RUN` step builds through `docker buildx build --load --allow security.insecure` on a `docker-container` builder that `release` creates first, since the default builder rejects that entitlement. `--load` keeps the image in the local store, so the push is unchanged.
+
 A push answered with a 429 is sent again after 15 seconds, up to four attempts, because a registry behind a rate limit on `/v2/token` refuses the burst of token requests a login, a manifest read and two pushes make together. Pushing the same tag twice stores the same image, which makes the repeat safe.
 
 ## Tests
