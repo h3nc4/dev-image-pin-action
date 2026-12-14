@@ -255,6 +255,14 @@ git reset -q --hard HEAD~1
 run release.sh DOCKERFILES="docker/ci.Dockerfile docker/dev.Dockerfile" IMAGE_INPUTS="docker/ci.Dockerfile docker/dev.Dockerfile"
 expect "derives the ci image from its Dockerfile" "1" called "build -f docker/ci.Dockerfile -t docker.io/h3nc4/app-ci:8 -t docker.io/h3nc4/app-ci:latest ."
 expect "publishes only the image the registry lacks" "0" called "push docker.io/h3nc4/app-dev:8"
+expect "leaves buildx alone for an ordinary Dockerfile" "0" called "buildx create --use --driver docker-container --buildkitd-flags --allow-insecure-entitlement security.insecure"
+
+printf 'FROM docker.io/library/busybox\nRUN --security=insecure true\n' >docker/emu.Dockerfile
+run release.sh DOCKERFILES="docker/emu.Dockerfile docker/dev.Dockerfile" IMAGE_INPUTS="docker/emu.Dockerfile docker/dev.Dockerfile"
+expect "creates an insecure builder" "1" called "buildx create --use --driver docker-container --buildkitd-flags --allow-insecure-entitlement security.insecure"
+expect "builds an insecure Dockerfile through buildx" "1" called "buildx build --load --allow security.insecure -f docker/emu.Dockerfile -t docker.io/h3nc4/app-emu:8 -t docker.io/h3nc4/app-emu:latest ."
+expect "pushes what buildx loaded" "1" called "push docker.io/h3nc4/app-emu:8"
+rm docker/emu.Dockerfile
 
 run release.sh DOCKERFILES="docker/ci.Dockerfile docker/dev.Dockerfile"
 expect "refuses a Dockerfile missing from the image inputs" "1" outcome
